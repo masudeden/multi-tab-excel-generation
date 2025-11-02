@@ -84,6 +84,8 @@ class MemberExportController extends Controller
         ]);
     }
 
+    
+
     /**
      * Polling status endpoint. Return shape unchanged: { status: 'ready' | 'pending' }
      */
@@ -102,15 +104,60 @@ class MemberExportController extends Controller
     }
 
     /**
-     * Download endpoint. Same behavior, just uses configured disk consistently.
+     * Secure download of an exported file.
      */
     public function download(string $file)
     {
+        // Always use the 'local' disk if you're storing under storage/app
         $disk = Storage::disk(config('filesystems.default', 'local'));
-        $path = 'exports/' . basename($file);
 
-        abort_unless($disk->exists($path), 404);
+        // 1) Normalize & sanitize the relative path
+        $relative = 'exports/' . basename($file); // blocks traversal like ../../
+        if (!$disk->exists($relative)) {
+            abort(404);
+        }
 
-        return $disk->download($path);
+        // 2) Resolve the absolute path and ensure it's inside storage/app/exports
+        $absolute = $disk->path($relative);
+        $real     = realpath($absolute);
+        $exportsRoot = realpath(storage_path('app/exports'));
+
+        // realpath() can return false if path is weird; also enforce directory boundary
+        if ($real === false || $exportsRoot === false || strncmp($real, $exportsRoot, strlen($exportsRoot)) !== 0) {
+            abort(404); // refuse anything outside exports
+        }
+
+        // 3) Derive safe download name and metadata
+        $downloadName = basename($relative);
+        $mime = $disk->mimeType($relative) ?? 'application/octet-stream';
+        $size = $disk->size($relative) ?? null;
+        $lastModifiedTs = @filemtime($real) ?: null;
+
+        // 4) Build an efficient BinaryFileResponse
+        $response = response()->download($real, $downloadName, [
+            'Content-Type'              => $mime,
+            // Security-minded headers for downloads
+            'X-Content-Type-Options'    => 'nosniff',
+            'X-Frame-Options'           => 'DENY',
+            'X-Download-Options'        => 'noopen',
+            'Cache-Control'             => 'no-store, max-age=0',
+            'Pragma'                    => 'no-cache',
+            'Expires'                   => '0',
+        ]);
+
+        // Add size & validation headers when available
+        if ($size !== null) {
+            $response->headers->set('Content-Length', (string) $size);
+        }
+        if ($lastModifiedTs) {
+            $response->setLastModified(\DateTime::createFromFormat('U', (string) $lastModifiedTs));
+            $response->setEtag(md5($real . '|' . $lastModifiedTs . '|' . $size));
+            $response->isNotModified(request()); // auto 304 if matches
+        }
+
+        // 5) Auto-delete the file AFTER successful send (local disk only)
+        // BinaryFileResponse handles deletion after the response has been sent.
+        return $response->deleteFileAfterSend(true);
     }
+
 }
