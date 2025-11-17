@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Log;
 use App\Http\Controllers\MemberBrowseController;
 use App\Http\Controllers\MemberExportController;
 
@@ -20,7 +21,7 @@ Route::get('/', function () {
     return view('welcome');
 });
 
-
+/* 
 Route::middleware(['throttle:60,1'])->group(function () {
 
     // View (DataTable + filters)
@@ -36,8 +37,15 @@ Route::middleware(['throttle:60,1'])->group(function () {
     Route::post('/exports/queue', [MemberExportController::class, 'queue'])->name('exports.queue'); // 👈 Missing ছিল
     Route::get('/exports/status', [MemberExportController::class, 'status'])->name('exports.status');
     Route::get('/exports/download/{file}', [MemberExportController::class, 'download'])->name('exports.download');
+}); */
+
+
+
+// Debugging route to check FFI status
+Route::get('/ffi-test', function () {
+    return [
+        'ffi_loaded' => extension_loaded('ffi'),
+        'ffi_enable' => ini_get('ffi.enable'),
+        'sapi'       => php_sapi_name(),
+    ];
 });
-
-
-
-
